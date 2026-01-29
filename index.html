@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>정비 매뉴얼 DB</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background:#f6f7f9; }
+    header { padding: 14px 16px; background: white; position: sticky; top:0; box-shadow: 0 1px 6px rgba(0,0,0,.06); }
+    h1 { font-size: 18px; margin: 0; }
+    main { padding: 16px; max-width: 900px; margin: 0 auto; }
+    .row { display:flex; gap:10px; flex-wrap:wrap; }
+    .card { background:white; border-radius:14px; padding:14px; box-shadow: 0 1px 10px rgba(0,0,0,.06); margin-bottom:12px; }
+    input, select, textarea, button { width:100%; padding:10px 12px; border-radius:10px; border:1px solid #d7dbe0; box-sizing:border-box; }
+    textarea { min-height: 72px; resize: vertical; }
+    button { border:0; background:#111; color:#fff; cursor:pointer; }
+    button.secondary { background:#e9edf2; color:#111; }
+    button.danger { background:#c62828; }
+    .grid { display:grid; grid-template-columns: 1fr; gap:10px; }
+    @media (min-width: 760px){ .grid2 { grid-template-columns: 1fr 1fr; } }
+    .muted { color:#6b7280; font-size: 13px; }
+    .pill { display:inline-block; padding:4px 10px; border-radius:999px; background:#eef2f7; font-size:12px; margin-right:6px; }
+    .steps { display:flex; flex-direction:column; gap:10px; }
+    .step { border:1px dashed #cfd6de; border-radius:12px; padding:10px; background:#fbfcfe; }
+    .hr { height:1px; background:#e5e7eb; margin:12px 0; }
+    a { color:#2563eb; word-break: break-all; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>정비 매뉴얼 DB (혼자쓰기)</h1>
+  <div class="muted">검색 → 선택 → 단계별 작업(사진 링크 + 설명)</div>
+</header>
+
+<main>
+  <div class="card">
+    <div class="row">
+      <div style="flex:1 1 220px;">
+        <input id="q" placeholder="검색 (예: 아기사랑, 트윈워시, 누수, 힌지)" />
+      </div>
+      <div style="width:140px;">
+        <button id="btnNew">➕ 새 작업 등록</button>
+      </div>
+    </div>
+    <div class="muted" style="margin-top:8px;">사진은 네이버 MYBOX에 올린 뒤, 공유 링크(또는 파일명)를 단계에 붙여넣으면 됨.</div>
+  </div>
+
+  <div id="list" class="card"></div>
+
+  <div id="editor" class="card" style="display:none;">
+    <h3 id="edTitle" style="margin:0 0 10px 0;">새 작업 등록</h3>
+
+    <div class="grid grid2">
+      <div>
+        <label class="muted">품목</label>
+        <select id="cat">
+          <option value="세탁기">세탁기</option>
+          <option value="에어컨">에어컨</option>
+          <option value="기타">기타</option>
+        </select>
+      </div>
+      <div>
+        <label class="muted">브랜드</label>
+        <select id="brand">
+          <option value="LG">LG</option>
+          <option value="삼성">삼성</option>
+          <option value="위니아">위니아</option>
+          <option value="기타">기타</option>
+        </select>
+      </div>
+      <div>
+        <label class="muted">모델명</label>
+        <input id="model" placeholder="예: 아기사랑(단독), 트윈워시" />
+      </div>
+      <div>
+        <label class="muted">작업명</label>
+        <input id="job" placeholder="예: 상부 분해, 누수 점검, 힌지 교체" />
+      </div>
+    </div>
+
+    <div class="hr"></div>
+
+    <div class="row" style="align-items:center;">
+      <div style="flex:1"><b>단계(사진 링크 + 작업 설명)</b></div>
+      <div style="width:160px;"><button class="secondary" id="btnAddStep">+ 단계 추가</button></div>
+    </div>
+
+    <div id="steps" class="steps" style="margin-top:10px;"></div>
+
+    <div class="hr"></div>
+
+    <div class="row">
+      <div style="flex:1 1 160px;"><button id="btnSave">저장</button></div>
+      <div style="flex:1 1 160px;"><button class="secondary" id="btnCancel">취소</button></div>
+      <div style="flex:1 1 160px;"><button class="danger" id="btnDelete" style="display:none;">삭제</button></div>
+    </div>
+  </div>
+
+  <div id="viewer" class="card" style="display:none;"></div>
+
+</main>
+
+<script>
+  const KEY = "maint_manual_db_v1";
+  /** @type {{items: any[]}} */
+  let DB = { items: [] };
+  let editingId = null;
+
+  function uid(){ return Math.random().toString(36).slice(2) + Date.now().toString(36); }
+
+  function load(){
+    try {
+      const raw = localStorage.getItem(KEY);
+      if(raw) DB = JSON.parse(raw);
+    } catch(e) { DB = { items: [] }; }
+    if(!DB.items) DB.items = [];
+  }
+  function save(){
+    localStorage.setItem(KEY, JSON.stringify(DB));
+  }
+
+  function esc(s){ return (s??"").toString().replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+  function renderList(){
+    const q = document.getElementById("q").value.trim().toLowerCase();
+    const items = DB.items
+      .filter(it => {
+        if(!q) return true;
+        const hay = [
+          it.cat, it.brand, it.model, it.job,
+          ...(it.steps||[]).map(s=> (s.note||"") + " " + (s.photo||""))
+        ].join(" ").toLowerCase();
+        return hay.includes(q);
+      })
+      .sort((a,b)=> (b.updatedAt||0) - (a.updatedAt||0));
+
+    const el = document.getElementById("list");
+    if(items.length===0){
+      el.innerHTML = `<div class="muted">검색 결과 없음. 새 작업을 등록해봐.</div>`;
+      return;
+    }
+    el.innerHTML = items.map(it => `
+      <div class="card" style="margin:0 0 10px 0;">
+        <div>
+          <span class="pill">${esc(it.cat)}</span>
+          <span class="pill">${esc(it.brand)}</span>
+          <span class="pill">${esc(it.model)}</span>
+        </div>
+        <div style="margin-top:6px; font-size:16px;"><b>${esc(it.job || "(작업명 없음)")}</b></div>
+        <div class="muted" style="margin-top:6px;">단계 ${it.steps?.length||0}개 · 업데이트 ${new Date(it.updatedAt||it.createdAt||Date.now()).toLocaleString()}</div>
+        <div class="row" style="margin-top:10px;">
+          <div style="flex:1 1 140px;"><button class="secondary" onclick="openView('${it.id}')">열기</button></div>
+          <div style="flex:1 1 140px;"><button onclick="openEdit('${it.id}')">수정</button></div>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  function show(elId){
+    document.getElementById("editor").style.display = (elId==="editor")?"block":"none";
+    document.getElementById("viewer").style.display = (elId==="viewer")?"block":"none";
+  }
+
+  function clearEditor(){
+    editingId = null;
+    document.getElementById("edTitle").textContent = "새 작업 등록";
+    document.getElementById("cat").value = "세탁기";
+    document.getElementById("brand").value = "LG";
+    document.getElementById("model").value = "";
+    document.getElementById("job").value = "";
+    document.getElementById("steps").innerHTML = "";
+    document.getElementById("btnDelete").style.display = "none";
+  }
+
+  function addStep(step = { photo:"", note:"" }){
+    const stepsEl = document.getElementById("steps");
+    const idx = stepsEl.children.length + 1;
+    const div = document.createElement("div");
+    div.className = "step";
+    div.innerHTML = `
+      <div class="muted"><b>${idx}단계</b></div>
+      <div class="grid grid2" style="margin-top:6px;">
+        <div>
+          <label class="muted">사진 링크 / 파일명(MYBOX)</label>
+          <input class="photo" placeholder="예: MYBOX 공유링크 또는 파일명" value="${esc(step.photo)}" />
+        </div>
+        <div>
+          <label class="muted">작업 설명</label>
+          <textarea class="note" placeholder="예: 전면 계기판 좌우 피스 2개 해체">${esc(step.note)}</textarea>
+        </div>
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <div style="flex:1 1 140px;"><button class="secondary" onclick="moveStep(this, -1)">위로</button></div>
+        <div style="flex:1 1 140px;"><button class="secondary" onclick="moveStep(this, 1)">아래로</button></div>
+        <div style="flex:1 1 140px;"><button class="danger" onclick="removeStep(this)">삭제</button></div>
+      </div>
+    `;
+    stepsEl.appendChild(div);
+  }
+
+  window.removeStep = (btn)=>{
+    btn.closest(".step").remove();
+    // re-number
+    [...document.querySelectorAll("#steps .step .muted b")].forEach((b,i)=> b.textContent = (i+1) + "단계");
+  };
+
+  window.moveStep = (btn, dir)=>{
+    const step = btn.closest(".step");
+    const parent = step.parentElement;
+    const sib = dir<0 ? step.previousElementSibling : step.nextElementSibling;
+    if(!sib) return;
+    if(dir<0) parent.insertBefore(step, sib);
+    else parent.insertBefore(sib, step);
+    [...document.querySelectorAll("#steps .step .muted b")].forEach((b,i)=> b.textContent = (i+1) + "단계");
+  };
+
+  window.openEdit = (id)=>{
+    const it = DB.items.find(x=>x.id===id);
+    if(!it) return;
+    clearEditor();
+    editingId = id;
+    document.getElementById("edTitle").textContent = "작업 수정";
+    document.getElementById("cat").value = it.cat;
+    document.getElementById("brand").value = it.brand;
+    document.getElementById("model").value = it.model;
+    document.getElementById("job").value = it.job;
+    (it.steps||[]).forEach(s=>addStep(s));
+    document.getElementById("btnDelete").style.display = "block";
+    show("editor");
+  };
+
+  window.openView = (id)=>{
+    const it = DB.items.find(x=>x.id===id);
+    if(!it) return;
+    const v = document.getElementById("viewer");
+    v.innerHTML = `
+      <div>
+        <span class="pill">${esc(it.cat)}</span>
+        <span class="pill">${esc(it.brand)}</span>
+        <span class="pill">${esc(it.model)}</span>
+      </div>
+      <h2 style="margin:10px 0 0 0; font-size:18px;">${esc(it.job || "(작업명 없음)")}</h2>
+      <div class="muted" style="margin-top:6px;">단계 ${it.steps?.length||0}개</div>
+      <div class="hr"></div>
+      ${(it.steps||[]).map((s,i)=>`
+        <div class="step">
+          <div><b>${i+1}단계</b></div>
+          <div class="muted" style="margin-top:6px;">사진:</div>
+          <div>${s.photo ? `<a href="${esc(s.photo)}" target="_blank" rel="noopener">${esc(s.photo)}</a>` : `<span class="muted">(없음)</span>`}</div>
+          <div class="muted" style="margin-top:10px;">설명:</div>
+          <div>${esc(s.note||"")}</div>
+        </div>
+      `).join("")}
+      <div class="hr"></div>
+      <div class="row">
+        <div style="flex:1 1 160px;"><button class="secondary" onclick="show('');">닫기</button></div>
+        <div style="flex:1 1 160px;"><button onclick="openEdit('${it.id}')">수정</button></div>
+      </div>
+    `;
+    show("viewer");
+  };
+
+  function gatherSteps(){
+    const steps = [...document.querySelectorAll("#steps .step")].map(div => ({
+      photo: div.querySelector(".photo").value.trim(),
+      note: div.querySelector(".note").value.trim()
+    })).filter(s => s.photo || s.note);
+    return steps;
+  }
+
+  document.getElementById("btnNew").addEventListener("click", ()=>{
+    clearEditor();
+    addStep(); // start with 1 step
+    show("editor");
+  });
+
+  document.getElementById("btnAddStep").addEventListener("click", ()=> addStep());
+
+  document.getElementById("btnCancel").addEventListener("click", ()=>{
+    clearEditor();
+    show("");
+  });
+
+  document.getElementById("btnSave").addEventListener("click", ()=>{
+    const item = {
+      id: editingId || uid(),
+      cat: document.getElementById("cat").value,
+      brand: document.getElementById("brand").value,
+      model: document.getElementById("model").value.trim(),
+      job: document.getElementById("job").value.trim(),
+      steps: gatherSteps(),
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    };
+
+    if(!item.model){
+      alert("모델명은 꼭 넣자 (예: 아기사랑(단독))");
+      return;
+    }
+
+    if(editingId){
+      const idx = DB.items.findIndex(x=>x.id===editingId);
+      if(idx>=0){
+        item.createdAt = DB.items[idx].createdAt || item.createdAt;
+        DB.items[idx] = item;
+      }
+    } else {
+      DB.items.push(item);
+    }
+    save();
+    clearEditor();
+    show("");
+    renderList();
+  });
+
+  document.getElementById("btnDelete").addEventListener("click", ()=>{
+    if(!editingId) return;
+    if(!confirm("이 작업을 삭제할까?")) return;
+    DB.items = DB.items.filter(x=>x.id!==editingId);
+    save();
+    clearEditor();
+    show("");
+    renderList();
+  });
+
+  document.getElementById("q").addEventListener("input", renderList);
+
+  // init
+  load();
+  renderList();
+</script>
+</body>
+</html>
