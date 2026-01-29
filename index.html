@@ -6,7 +6,7 @@
   <title>정비 매뉴얼 DB</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; margin: 0; background:#f6f7f9; }
-    header { padding: 14px 16px; background: white; position: sticky; top:0; box-shadow: 0 1px 6px rgba(0,0,0,.06); }
+    header { padding: 14px 16px; background: white; position: sticky; top:0; box-shadow: 0 1px 6px rgba(0,0,0,.06); z-index: 5; }
     h1 { font-size: 18px; margin: 0; }
     main { padding: 16px; max-width: 900px; margin: 0 auto; }
     .row { display:flex; gap:10px; flex-wrap:wrap; }
@@ -24,12 +24,35 @@
     .step { border:1px dashed #cfd6de; border-radius:12px; padding:10px; background:#fbfcfe; }
     .hr { height:1px; background:#e5e7eb; margin:12px 0; }
     a { color:#2563eb; word-break: break-all; }
+    .preview-wrap { margin-top:8px; }
+    .thumb {
+      width: 100%;
+      max-height: 220px;
+      object-fit: cover;
+      border-radius: 12px;
+      border: 1px solid #e5e7eb;
+      background: #fff;
+      display: none; /* 성공하면 보이게 */
+    }
+    .preview-fallback {
+      display:none;
+      padding:10px 12px;
+      border-radius:12px;
+      border:1px solid #e5e7eb;
+      background:#fff;
+    }
+    .hint {
+      margin-top:6px;
+      font-size:12px;
+      color:#6b7280;
+      line-height:1.3;
+    }
   </style>
 </head>
 <body>
 <header>
   <h1>정비 매뉴얼 DB (혼자쓰기)</h1>
-  <div class="muted">검색 → 선택 → 단계별 작업(사진 링크 + 설명)</div>
+  <div class="muted">검색 → 선택 → 단계별 작업(사진 미리보기 + 설명)</div>
 </header>
 
 <main>
@@ -42,7 +65,10 @@
         <button id="btnNew">➕ 새 작업 등록</button>
       </div>
     </div>
-    <div class="muted" style="margin-top:8px;">사진은 네이버 MYBOX에 올린 뒤, 공유 링크(또는 파일명)를 단계에 붙여넣으면 됨.</div>
+    <div class="muted" style="margin-top:8px;">
+      사진은 MYBOX 링크를 붙여넣으면 <b>가능한 경우 자동 미리보기</b>가 뜹니다.
+      미리보기가 안 뜨면 링크로 열 수 있게 자동 전환됩니다.
+    </div>
   </div>
 
   <div id="list" class="card"></div>
@@ -81,7 +107,7 @@
     <div class="hr"></div>
 
     <div class="row" style="align-items:center;">
-      <div style="flex:1"><b>단계(사진 링크 + 작업 설명)</b></div>
+      <div style="flex:1"><b>단계(사진 미리보기 + 작업 설명)</b></div>
       <div style="width:160px;"><button class="secondary" id="btnAddStep">+ 단계 추가</button></div>
     </div>
 
@@ -102,7 +128,6 @@
 
 <script>
   const KEY = "maint_manual_db_v1";
-  /** @type {{items: any[]}} */
   let DB = { items: [] };
   let editingId = null;
 
@@ -115,11 +140,51 @@
     } catch(e) { DB = { items: [] }; }
     if(!DB.items) DB.items = [];
   }
-  function save(){
-    localStorage.setItem(KEY, JSON.stringify(DB));
-  }
+  function save(){ localStorage.setItem(KEY, JSON.stringify(DB)); }
 
   function esc(s){ return (s??"").toString().replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+  // "직접 이미지 링크"일 확률이 높아 보이는지 대충 판별 (확실하진 않음)
+  function looksLikeImageUrl(url){
+    const u = (url||"").toLowerCase().trim();
+    return /\.(png|jpe?g|webp|gif)(\?.*)?$/.test(u);
+  }
+
+  // 썸네일 로딩: 성공하면 img 보여주고, 실패하면 fallback 보여줌
+  function wirePreview(container, url){
+    const img = container.querySelector(".thumb");
+    const fallback = container.querySelector(".preview-fallback");
+    const linkA = container.querySelector(".preview-link");
+
+    img.style.display = "none";
+    fallback.style.display = "none";
+
+    const clean = (url||"").trim();
+    if(!clean){
+      return;
+    }
+    linkA.href = clean;
+    linkA.textContent = clean;
+
+    // 일단 img로 시도 (MYBOX는 안 될 수도 있음)
+    img.src = clean;
+    img.onload = () => {
+      img.style.display = "block";
+      fallback.style.display = "none";
+    };
+    img.onerror = () => {
+      img.style.display = "none";
+      fallback.style.display = "block";
+    };
+
+    // MYBOX 공유 링크가 이미지 직접링크가 아닌 경우가 많아서 힌트 표시
+    const hint = container.querySelector(".hint");
+    if(looksLikeImageUrl(clean)){
+      hint.textContent = "미리보기 표시됨 (이미지 직접 링크로 판단)";
+    } else {
+      hint.textContent = "미리보기가 안 뜨면 MYBOX 링크는 이미지 직접링크가 아닐 수 있어요. 그래도 링크를 눌러 원본은 열 수 있습니다.";
+    }
+  }
 
   function renderList(){
     const q = document.getElementById("q").value.trim().toLowerCase();
@@ -181,8 +246,16 @@
       <div class="muted"><b>${idx}단계</b></div>
       <div class="grid grid2" style="margin-top:6px;">
         <div>
-          <label class="muted">사진 링크 / 파일명(MYBOX)</label>
-          <input class="photo" placeholder="예: MYBOX 공유링크 또는 파일명" value="${esc(step.photo)}" />
+          <label class="muted">사진 링크(MYBOX 등)</label>
+          <input class="photo" placeholder="예: MYBOX 공유링크 또는 이미지 직접 링크" value="${esc(step.photo)}" />
+          <div class="preview-wrap">
+            <img class="thumb" alt="사진 미리보기" />
+            <div class="preview-fallback">
+              <div class="muted" style="margin-bottom:6px;">미리보기 불가 → 링크로 열기</div>
+              <a class="preview-link" href="#" target="_blank" rel="noopener"></a>
+            </div>
+            <div class="hint"></div>
+          </div>
         </div>
         <div>
           <label class="muted">작업 설명</label>
@@ -196,11 +269,18 @@
       </div>
     `;
     stepsEl.appendChild(div);
+
+    // 미리보기 연결
+    const photoInput = div.querySelector(".photo");
+    const wrap = div.querySelector(".preview-wrap");
+    photoInput.addEventListener("input", () => wirePreview(wrap, photoInput.value));
+
+    // 초기값 미리보기
+    wirePreview(wrap, step.photo || "");
   }
 
   window.removeStep = (btn)=>{
     btn.closest(".step").remove();
-    // re-number
     [...document.querySelectorAll("#steps .step .muted b")].forEach((b,i)=> b.textContent = (i+1) + "단계");
   };
 
@@ -232,6 +312,7 @@
   window.openView = (id)=>{
     const it = DB.items.find(x=>x.id===id);
     if(!it) return;
+
     const v = document.getElementById("viewer");
     v.innerHTML = `
       <div>
@@ -245,10 +326,20 @@
       ${(it.steps||[]).map((s,i)=>`
         <div class="step">
           <div><b>${i+1}단계</b></div>
-          <div class="muted" style="margin-top:6px;">사진:</div>
-          <div>${s.photo ? `<a href="${esc(s.photo)}" target="_blank" rel="noopener">${esc(s.photo)}</a>` : `<span class="muted">(없음)</span>`}</div>
+          <div class="muted" style="margin-top:8px;">사진 미리보기:</div>
+          <div class="preview-wrap" data-photo="${esc(s.photo||"")}">
+            <img class="thumb" alt="사진 미리보기" />
+            <div class="preview-fallback">
+              <div class="muted" style="margin-bottom:6px;">미리보기 불가 → 링크로 열기</div>
+              <a class="preview-link" href="#" target="_blank" rel="noopener"></a>
+            </div>
+            <div class="hint"></div>
+          </div>
+
           <div class="muted" style="margin-top:10px;">설명:</div>
           <div>${esc(s.note||"")}</div>
+
+          ${s.photo ? `<div class="muted" style="margin-top:10px;">원본 링크: <a href="${esc(s.photo)}" target="_blank" rel="noopener">${esc(s.photo)}</a></div>` : ``}
         </div>
       `).join("")}
       <div class="hr"></div>
@@ -258,6 +349,12 @@
       </div>
     `;
     show("viewer");
+
+    // viewer 안의 preview-wrap들에 미리보기 적용
+    [...v.querySelectorAll(".preview-wrap")].forEach(wrap=>{
+      const url = wrap.getAttribute("data-photo") || "";
+      wirePreview(wrap, url);
+    });
   };
 
   function gatherSteps(){
